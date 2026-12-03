@@ -79,8 +79,11 @@ jobs:
       tag: ${{ needs.preflight.outputs.tag }}
     secrets: inherit
 
+  # A skipped approve (shadow mode) would skip every job below it through the
+  # needs chain, so each one checks its own parent instead.
   changelog:
     needs: [preflight, tag]
+    if: ${{ !cancelled() && needs.tag.result == 'success' }}
     uses: ./.github/workflows/release-changelog.yml
     with:
       tag: ${{ needs.preflight.outputs.tag }}
@@ -88,6 +91,7 @@ jobs:
 
   build:
     needs: [preflight, tag, changelog]
+    if: ${{ !cancelled() && needs.changelog.result == 'success' }}
     uses: ./.github/workflows/release-build.yml
     with:
       tag: ${{ needs.preflight.outputs.tag }}
@@ -95,6 +99,7 @@ jobs:
 
   updater:
     needs: [preflight, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     uses: ./.github/workflows/release-updater.yml
     with:
       tag: ${{ needs.preflight.outputs.tag }}
@@ -105,7 +110,7 @@ jobs:
   # as a pull request; never blocks the candidate.
   schedule:
     needs: [preflight, tag]
-    if: contains(needs.preflight.outputs.tag, 'rc')
+    if: ${{ !cancelled() && needs.tag.result == 'success' && contains(needs.preflight.outputs.tag, 'rc') }}
     uses: ./.github/workflows/release-schedule.yml
     secrets: inherit
 
@@ -114,8 +119,13 @@ jobs:
   milestones:
     needs: [preflight, tag]
     if: >-
-      (!contains(needs.preflight.outputs.tag, 'alpha') && !contains(needs.preflight.outputs.tag, 'beta') && !contains(needs.preflight.outputs.tag, 'rc'))
-      || endsWith(needs.preflight.outputs.tag, 'beta1')
+      ${{
+        !cancelled() && needs.tag.result == 'success'
+        && (
+          (!contains(needs.preflight.outputs.tag, 'alpha') && !contains(needs.preflight.outputs.tag, 'beta') && !contains(needs.preflight.outputs.tag, 'rc'))
+          || endsWith(needs.preflight.outputs.tag, 'beta1')
+        )
+      }}
     uses: ./.github/workflows/release-milestones.yml
     with:
       tag: ${{ needs.preflight.outputs.tag }}
