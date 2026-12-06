@@ -2,10 +2,13 @@ app	/.eslintrc.json
 app	/.github
 app	/AGENTS.md
 app	/docs
+app	/img/screenshots
 app	/jsconfig.json
+app	/l10n/no-php
 app	/Makefile
 app	/phpunit.xml
 app	/README.md
+app	/REUSE.toml
 app	/screenshots
 app	/src
 app	/tests

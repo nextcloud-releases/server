@@ -9,7 +9,8 @@
 # release build reports each one as missing from that app's .nextcloudignore.
 #
 # composer.json, composer.lock, package.json and package-lock.json are kept on
-# purpose: a release records what it was built from.
+# purpose: a release records what it was built from. So are the license texts
+# in LICENSES/; only the REUSE.toml metadata goes.
 
 /.babelrc*
 /.codecov.yml
@@ -59,13 +60,16 @@
 /cypress.json
 /docs
 /eslint.config.*
+/img/screenshots
 /issue_template.md
 /jest-raw-loader.js
 /jest.config.*
 /jest.setup.*
 /jsconfig.*
 /krankerl.toml
+/l10n/.gitignore
 /l10n/.gitkeep
+/l10n/no-php
 /Makefile
 /oxlint.config.*
 /oxlintrc.*
@@ -81,6 +85,7 @@
 /README.md
 /rector.php
 /renovate.json
+/REUSE.toml
 /rspack.config.*
 /screenshots
 /src
