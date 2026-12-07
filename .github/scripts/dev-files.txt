@@ -9,8 +9,8 @@
 # release build reports each one as missing from that app's .nextcloudignore.
 #
 # composer.json, composer.lock, package.json and package-lock.json are kept on
-# purpose: a release records what it was built from. So are the license texts
-# in LICENSES/; only the REUSE.toml metadata goes.
+# purpose: a release records what it was built from. REUSE.toml and the license
+# texts in LICENSES/ ship too.
 
 /.babelrc*
 /.codecov.yml
@@ -85,7 +85,6 @@
 /README.md
 /rector.php
 /renovate.json
-/REUSE.toml
 /rspack.config.*
 /screenshots
 /src

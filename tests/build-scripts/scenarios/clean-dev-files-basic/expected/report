@@ -8,7 +8,6 @@ app	/l10n/no-php
 app	/Makefile
 app	/phpunit.xml
 app	/README.md
-app	/REUSE.toml
 app	/screenshots
 app	/src
 app	/tests
