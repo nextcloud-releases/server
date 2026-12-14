@@ -63,6 +63,10 @@ bash "$SCRIPTS/gpg-sign.sh" ./releases "$VERSION"
 | `sign-release.sh` | Sign core + all apps with occ integrity commands |
 | `generate-metadata.sh` | Generate migration metadata (NC30+) |
 | `package.sh` | Set permissions, create tar.bz2 + zip, generate checksums (including the `.metadata` file's) |
+| `build-tree.sh` | Assemble, remove dev files and rewrite `version.php`: the release tree before signing |
+| `tree-manifest.sh` | Sorted manifest of a tree (modes, sha256, symlink targets) to compare two builds |
+| `rebuild.sh` | Entrypoint of the build snapshot image: rebuild the release tree offline and compare it |
+| `snapshot-dockerfile.sh` | Write the snapshot image's Dockerfile, one layer per component and app |
 | `gpg-sign.sh` | Write `.asc` GPG signatures for the archives |
 
 > Milestone management, repository tagging and the updater-server PR have moved

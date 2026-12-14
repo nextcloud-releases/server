@@ -89,6 +89,44 @@ echo "--- gpg-sign.sh ---"
 	exit $rc
 ) && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
 
+echo "--- update-version-php.sh: SOURCE_DATE_EPOCH ---"
+(
+	set +e
+	rc=0
+	builds=()
+	for _ in 1 2; do
+		work=$(mktemp -d)
+		printf '<?php\n$OC_Version = array(35,0,4,1);\n$OC_VersionString = %s;\n' "'35.0.4'" > "$work/version.php"
+		echo "abc123" > "$work/release-commit-hash"
+		SOURCE_DATE_EPOCH=1765000000 bash "$SCRIPTS/update-version-php.sh" "$work" stable stable35 >/dev/null
+		builds+=("$(php -r 'require $argv[1]; echo $OC_Build;' "$work/version.php")")
+	done
+	[[ "${builds[0]}" == "2025-12-06T05:46:40+00:00 abc123" ]] || { echo "  FAIL: build string '${builds[0]}'"; rc=1; }
+	[[ "${builds[0]}" == "${builds[1]}" ]] || { echo "  FAIL: two runs differ"; rc=1; }
+	[[ $rc -eq 0 ]] && echo "  ok: pinned build time, same version.php twice" || true
+	exit $rc
+) && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
+
+echo "--- tree-manifest.sh ---"
+(
+	set +e
+	work=$(mktemp -d)
+	mkdir -p "$work/a/js"
+	echo x > "$work/a/js/app.js"
+	echo y > "$work/a/two words.txt"
+	ln -s app.js "$work/a/js/link.js"
+	cp -a "$work/a" "$work/b"
+	rc=0
+	[[ "$(bash "$SCRIPTS/tree-manifest.sh" "$work/a")" == "$(bash "$SCRIPTS/tree-manifest.sh" "$work/b")" ]] || { echo "  FAIL: equal trees differ"; rc=1; }
+	# A symlink turned into a copy, and a mode change, must both show.
+	rm "$work/b/js/link.js" && cp "$work/b/js/app.js" "$work/b/js/link.js"
+	chmod 600 "$work/b/two words.txt"
+	diffs=$(diff <(bash "$SCRIPTS/tree-manifest.sh" "$work/a") <(bash "$SCRIPTS/tree-manifest.sh" "$work/b") | grep -c '^>')
+	[[ "$diffs" == "2" ]] || { echo "  FAIL: expected 2 changed entries, got $diffs"; rc=1; }
+	[[ $rc -eq 0 ]] && echo "  ok: equal trees match, symlink and mode changes show" || true
+	exit $rc
+) && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
+
 echo "--- sign-release.sh: default_cert ---"
 (
 	set +e
