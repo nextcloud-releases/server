@@ -28,9 +28,11 @@ mkdir -p "$OUT"
 
 if $JS; then
   : > "$OUT/js-report.tsv"
+  shopt -s nullglob
   for src in "$SNAPSHOT"/sources/*/; do
     app=$(basename "$src")
-    read -r _ node npm < <(awk -F'\t' -v a="$app" '$1 == a' "$SNAPSHOT/js-toolchain.tsv")
+    node=$(awk -F'\t' -v a="$app" '$1 == a { print $2 }' "$SNAPSHOT/js-toolchain.tsv")
+    npm=$(awk -F'\t' -v a="$app" '$1 == a { print $3 }' "$SNAPSHOT/js-toolchain.tsv")
     result=$(JS_NODE="$node" JS_NPM="$npm" bash "$SNAPSHOT/tooling/.github/scripts/build-js.sh" "${src%/}" "$SNAPSHOT/npm-cache" --offline 2> "$OUT/js-$app.log")
     printf '%s' "$result" | sed '1d;$d' > "$OUT/js-$app.files"
     read -r status changed added <<< "$(printf '%s' "$result" | tail -1)"

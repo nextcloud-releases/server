@@ -29,10 +29,12 @@ fi
 # Offline, JS_NODE and JS_NPM name the exact versions the online build used.
 # shellcheck source=js-toolchain.sh
 . "$(dirname "$0")/js-toolchain.sh"
-if ! toolchain=$(js_toolchain "$pkg" "${JS_NODE:-}" "${JS_NPM:-}"); then
-  echo "failed 0 0"; exit 0
+# Not in $( ): js_toolchain puts Node and npm on PATH, which a subshell loses.
+TC=$(mktemp)
+if ! js_toolchain "$pkg" "${JS_NODE:-}" "${JS_NPM:-}" > "$TC"; then
+  rm -f "$TC"; echo "failed 0 0"; exit 0
 fi
-echo "$toolchain"
+cat "$TC"; rm -f "$TC"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

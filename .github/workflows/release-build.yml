@@ -313,6 +313,7 @@ jobs:
               bash /s/build-js.sh /js/src /js/npm-cache; rc=$?; chown -R "$0" /js; exit $rc' "$(id -u):$(id -g)" \
             > "$JS/report.txt" 2> "$JS/build.log" || true
           echo "::notice::${{ matrix.id }} frontend: $(tail -1 "$JS/report.txt")"
+          if tail -1 "$JS/report.txt" | grep -q '^failed'; then tail -40 "$JS/build.log"; fi
           tar -cf "$RUNNER_TEMP/js.tar" -C "$JS" src npm-cache report.txt
 
       - name: Upload frontend inputs
@@ -634,7 +635,7 @@ jobs:
             echo "|---|---|---|"
             for report in js-reports/*.txt; do
               id=$(basename "$report" .txt)
-              read -r online changed added < <(tail -1 "$report")
+              read -r online changed added < <(tail -1 "$report") || true
               offline=$(awk -F'\t' -v a="$id" '$1 == a { print $2 " (" $3 " changed, " $4 " added)" }' out-js/js-report.tsv)
               [ "$online" = skipped ] && continue
               echo "| ${id} | ${online} (${changed} changed, ${added} added) | ${offline:-not in image} |"
