@@ -7,10 +7,13 @@
 # and in the snapshot image (offline, from that cache).
 #
 # Usage: build-js.sh <source-dir> <npm-cache-dir> [--offline]
+# Node and npm come from js-toolchain.sh, as the app's engines ask; offline,
+# JS_NODE and JS_NPM must name versions already installed.
 # <source-dir> is a plain export of the app's tracked files (git archive), so
 # npm scripts never see a token. It is built in a copy; the export stays as is.
-# Prints "<status> <changed> <added>" on the last line, status being
-# identical, different, skipped or failed; the changed files come before it.
+# Prints "toolchain node <x> npm <y>" first and "<status> <changed> <added>" on
+# the last line, status being identical, different, skipped or failed; the
+# changed files come in between.
 
 set -uo pipefail
 
@@ -19,17 +22,17 @@ CACHE="${2:?Missing npm cache dir}"
 OFFLINE="${3:-}"
 
 pkg="$SRC/package.json"
-field() { node -p "(require(process.argv[1]) || {})$1 || ''" "$pkg"; }
-if [ ! -f "$pkg" ] || [ ! -f "$SRC/package-lock.json" ] || [ "$(field '.scripts?.build')" = "" ]; then
+if [ ! -f "$pkg" ] || [ ! -f "$SRC/package-lock.json" ] || [ "$(jq -r '.scripts.build // empty' "$pkg")" = "" ]; then
   echo "skipped 0 0"; exit 0
 fi
 
-want=$(field '.engines?.node' | grep -oE '[0-9]+' | head -1 || true)
-have=$(node -p 'process.versions.node.split(".")[0]')
-if [ -n "$want" ] && [ "$want" != "$have" ]; then
-  echo "needs Node ${want}, this is Node ${have}" >&2
-  echo "skipped 0 0"; exit 0
+# Offline, JS_NODE and JS_NPM name the exact versions the online build used.
+# shellcheck source=js-toolchain.sh
+. "$(dirname "$0")/js-toolchain.sh"
+if ! toolchain=$(js_toolchain "$pkg" "${JS_NODE:-}" "${JS_NPM:-}"); then
+  echo "failed 0 0"; exit 0
 fi
+echo "$toolchain"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

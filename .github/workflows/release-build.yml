@@ -294,8 +294,9 @@ jobs:
           path: _scripts
           sparse-checkout: .github/scripts
 
-      # Builds the frontend from a plain export of the tracked files, in the
-      # Node major the app asks for, and compares it with what the app commits.
+      # Builds the frontend from a plain export of the tracked files, with the
+      # exact Node and npm versions the app's engines resolve to (nvm, see
+      # js-toolchain.sh), and compares it with what the app commits.
       # The export has no .git, so npm scripts never see the checkout token.
       # The sources and the npm cache go into the snapshot image, where the
       # same build runs offline. Report only: the committed files still ship.
@@ -304,10 +305,13 @@ jobs:
           JS="$RUNNER_TEMP/js"
           mkdir -p "$JS/src" "$JS/npm-cache"
           git archive HEAD | tar -x -C "$JS/src"
-          cp _scripts/.github/scripts/build-js.sh "$RUNNER_TEMP/"
-          MAJOR=$(jq -r '.engines.node // empty' package.json 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
-          docker run --rm -u "$(id -u):$(id -g)" -v "$JS:/js" -v "$RUNNER_TEMP/build-js.sh:/build-js.sh:ro" \
-            "node:${MAJOR:-24}-bookworm" bash /build-js.sh /js/src /js/npm-cache > "$JS/report.txt" 2> "$JS/build.log" || true
+          mkdir -p "$RUNNER_TEMP/js-scripts"
+          cp _scripts/.github/scripts/build-js.sh _scripts/.github/scripts/js-toolchain.sh "$RUNNER_TEMP/js-scripts/"
+          # Neutral image: the toolchain comes from js-toolchain.sh, not from it.
+          docker run --rm -e JS_TOOLCHAIN_DIR=/toolchain -v "$JS:/js" -v "$RUNNER_TEMP/js-scripts:/s:ro" \
+            buildpack-deps:bookworm bash -c 'apt-get -qq update >/dev/null && apt-get -qq install -y jq >/dev/null
+              bash /s/build-js.sh /js/src /js/npm-cache; rc=$?; chown -R "$0" /js; exit $rc' "$(id -u):$(id -g)" \
+            > "$JS/report.txt" 2> "$JS/build.log" || true
           echo "::notice::${{ matrix.id }} frontend: $(tail -1 "$JS/report.txt")"
           tar -cf "$RUNNER_TEMP/js.tar" -C "$JS" src npm-cache report.txt
 
@@ -576,13 +580,16 @@ jobs:
           rm -rf raw/unsigned raw/release
           # Frontend inputs: sources per app, one npm cache for all of them.
           mkdir -p ctx/sources ctx/npm-cache js-reports
+          : > ctx/js-toolchain.tsv
           for dir in raw/js-*/; do
             id=$(basename "$dir"); id=${id#js-}
             tar -xf "$dir/js.tar" -C "$dir"
             mv "$dir/report.txt" "js-reports/$id.txt"
-            if ! tail -1 "js-reports/$id.txt" | grep -q '^skipped'; then
+            if ! tail -1 "js-reports/$id.txt" | grep -qE '^(skipped|failed)'; then
               mv "$dir/src" "ctx/sources/$id"
               cp -a "$dir/npm-cache/." ctx/npm-cache/
+              # app, node, npm: the image installs exactly these.
+              awk -v a="$id" '/^toolchain / { print a "\t" $3 "\t" $5 }' "js-reports/$id.txt" >> ctx/js-toolchain.tsv
             fi
             rm -rf "$dir"
           done

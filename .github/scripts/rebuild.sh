@@ -30,8 +30,9 @@ if $JS; then
   : > "$OUT/js-report.tsv"
   for src in "$SNAPSHOT"/sources/*/; do
     app=$(basename "$src")
-    result=$(bash "$SNAPSHOT/tooling/.github/scripts/build-js.sh" "${src%/}" "$SNAPSHOT/npm-cache" --offline 2> "$OUT/js-$app.log")
-    printf '%s' "$result" | head -n -1 > "$OUT/js-$app.files"
+    read -r _ node npm < <(awk -F'\t' -v a="$app" '$1 == a' "$SNAPSHOT/js-toolchain.tsv")
+    result=$(JS_NODE="$node" JS_NPM="$npm" bash "$SNAPSHOT/tooling/.github/scripts/build-js.sh" "${src%/}" "$SNAPSHOT/npm-cache" --offline 2> "$OUT/js-$app.log")
+    printf '%s' "$result" | sed '1d;$d' > "$OUT/js-$app.files"
     read -r status changed added <<< "$(printf '%s' "$result" | tail -1)"
     printf '%s\t%s\t%s\t%s\n' "$app" "$status" "$changed" "$added" | tee -a "$OUT/js-report.tsv"
   done
