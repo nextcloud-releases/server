@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: MIT
 #
 # Write the Dockerfile of a build snapshot image for the context prepared by
-# the snapshot job: input/ (fetched components), tooling/ (this repository at
-# the release commit) and release.env. Each component and each app gets its
-# own layer, so a patch release only uploads what changed.
+# the snapshot job: input/ (fetched components), sources/ and npm-cache/ (the
+# frontend inputs), tooling/ (this repository at the release commit) and
+# release.env. Each component and each app gets its own layer, so a patch
+# release only uploads what changed.
 #
 # Usage: snapshot-dockerfile.sh <context-dir> > <context-dir>/Dockerfile
 
@@ -39,6 +40,15 @@ for app in "$CTX"/input/apps/*/; do
   id=$(basename "$app")
   echo "COPY input/apps/$id /snapshot/input/apps/$id"
 done
+
+for src in "$CTX"/sources/*/; do
+  [ -d "$src" ] || continue
+  id=$(basename "$src")
+  echo "COPY sources/$id /snapshot/sources/$id"
+done
+if [ -n "$(ls -A "$CTX/npm-cache" 2>/dev/null)" ]; then
+  echo "COPY npm-cache /snapshot/npm-cache"
+fi
 
 cat <<'TAIL'
 COPY tooling /snapshot/tooling
