@@ -462,7 +462,7 @@ jobs:
           [ -d docs ] && mv docs /tmp/build/docs
           for app_dir in */; do
             id=$(basename "$app_dir")
-            case "$id" in _config|release) continue ;; esac
+            case "$id" in _config|release|unsigned|js-*) continue ;; esac
             mv "$app_dir" "/tmp/build/apps/$id"
           done
 
