@@ -91,6 +91,12 @@ jobs:
 
   build:
     needs: [preflight, tag, changelog]
+    # The snapshot job pushes and attests the build snapshot image.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     if: ${{ !cancelled() && needs.changelog.result == 'success' }}
     uses: ./.github/workflows/release-build.yml
     with:

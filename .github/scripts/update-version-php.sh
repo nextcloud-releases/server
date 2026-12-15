@@ -4,6 +4,7 @@
 #
 # Rewrite version.php with release metadata.
 # Usage: update-version-php.sh <nextcloud-dir> <channel> <branch>
+# Reads SOURCE_DATE_EPOCH for the build time when set, the current time otherwise.
 #
 # Example: update-version-php.sh /tmp/nextcloud stable stable34
 
@@ -16,7 +17,9 @@ export BRANCH="${3:?Missing branch (stable34/master)}"
 
 COMMIT_HASH=$(cat "$NC/release-commit-hash")
 rm -f "$NC/release-commit-hash"
-BUILD_STRING="$(date -u +%Y-%m-%dT%H:%M:%S+00:00) ${COMMIT_HASH}"
+# SOURCE_DATE_EPOCH pins the build time, so a rebuild of the same release
+# (see rebuild.sh) writes the same version.php.
+BUILD_STRING="$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%dT%H:%M:%S+00:00) ${COMMIT_HASH}"
 export BUILD_STRING
 
 # Preserves OC_Version and OC_VersionString from the repo.

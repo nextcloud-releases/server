@@ -38,6 +38,7 @@ jobs:
       tag: ${{ steps.parse.outputs.tag }}
       php_version: ${{ steps.php.outputs.version }}
       ref: ${{ steps.ref.outputs.ref }}
+      build_epoch: ${{ steps.epoch.outputs.epoch }}
 
     steps:
       - name: Check actor permission
@@ -47,6 +48,12 @@ jobs:
 
       - name: Checkout config
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # One build time for the whole run, kept in the snapshot image so a
+      # rebuild writes the same version.php.
+      - name: Pin the build time
+        id: epoch
+        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Parse version
         id: parse
@@ -411,7 +418,10 @@ jobs:
         with:
           php-version: ${{ needs.init.outputs.php_version }}
 
-      - name: Assemble release
+      - name: Build the release tree
+        env:
+          DEV_FILES_REPORT: ${{ runner.temp }}/dev-files.tsv
+          SOURCE_DATE_EPOCH: ${{ needs.init.outputs.build_epoch }}
         run: |
           # Fetch jobs upload their tree as one tar so symlinks survive.
           for archive in */artifact.tar; do
@@ -432,25 +442,14 @@ jobs:
             mv "$app_dir" "/tmp/build/apps/$id"
           done
 
-          bash _config/.github/scripts/assemble.sh /tmp/build /tmp/nextcloud
-          rm -rf /tmp/build
-
-      - name: Clean dev files from all apps
-        env:
-          DEV_FILES_REPORT: ${{ runner.temp }}/dev-files.tsv
-        run: |
-          # Run on ALL app dirs (matrix apps + core apps from server),
-          # plus core/ and settings/ which also contain dev files.
-          # Matrix apps already had their .nextcloudignore applied during
-          # fetch; whatever this still removes, their .nextcloudignore misses.
-          SCRIPT="_config/.github/scripts/clean-dev-files.sh"
+          # Assemble, remove dev files, rewrite version.php: the same script
+          # the snapshot image runs to rebuild. Matrix apps already had their
+          # .nextcloudignore applied during fetch; whatever the dev file pass
+          # still removes, their .nextcloudignore misses.
           : > "$DEV_FILES_REPORT"
-          shopt -s nullglob
-          for dir in /tmp/nextcloud/apps/*/ /tmp/nextcloud/core/ /tmp/nextcloud/settings/; do
-            [ -d "$dir" ] || continue
-            bash "$SCRIPT" "$dir"
-          done
-          shopt -u nullglob
+          bash _config/.github/scripts/build-tree.sh /tmp/build /tmp/nextcloud \
+            "${{ needs.init.outputs.channel }}" "${{ needs.init.outputs.branch }}"
+          rm -rf /tmp/build
 
       - name: Report dev files .nextcloudignore missed
         env:
@@ -489,12 +488,6 @@ jobs:
             echo "::warning title=${owner}: incomplete .nextcloudignore::${owner}: ${files}"
           done < "$RUNNER_TEMP/dev-files-by-owner.tsv"
 
-      - name: Update version.php
-        run: |
-          export NC=/tmp/nextcloud
-          bash _config/.github/scripts/update-version-php.sh \
-            /tmp/nextcloud "${{ needs.init.outputs.channel }}" "${{ needs.init.outputs.branch }}"
-
       - name: Generate metadata file
         if: needs.init.outputs.major >= 30
         run: |
@@ -516,6 +509,95 @@ jobs:
           name: unsigned
           path: ${{ runner.temp }}/unsigned/
           retention-days: 1
+
+  # Freezes this build into an image: the fetched components, this repository
+  # at the release commit and the toolchain. Running it rebuilds the release
+  # tree offline (rebuild.sh); this job does so right away and fails when the
+  # rebuild differs from the tree assemble produced. On main the image is
+  # pushed to ghcr.io and attested.
+  snapshot:
+    needs: [init, assemble]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/server-snapshot
+    steps:
+      - name: Checkout tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ctx/tooling
+          persist-credentials: false
+
+      - name: Download fetched components
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: raw
+
+      - name: Prepare the image context
+        env:
+          TAG: ${{ needs.init.outputs.tag }}
+          VERSION: ${{ needs.init.outputs.version }}
+          CHANNEL: ${{ needs.init.outputs.channel }}
+          BRANCH: ${{ needs.init.outputs.branch }}
+          SOURCE_DATE_EPOCH: ${{ needs.init.outputs.build_epoch }}
+        run: |
+          rm -rf ctx/tooling/.git
+          mkdir -p ctx/input/apps expected
+          tar -xf raw/unsigned/tree.tar -C expected
+          rm -rf raw/unsigned raw/release
+          for archive in raw/*/artifact.tar; do
+            tar -xf "$archive" -C "$(dirname "$archive")"
+            rm "$archive"
+          done
+          for part in server 3rdparty updater example-files docs; do
+            if [ -d "raw/$part" ]; then mv "raw/$part" "ctx/input/$part"; fi
+          done
+          for app in raw/*/; do
+            mv "$app" "ctx/input/apps/$(basename "$app")"
+          done
+          printf '%s\n' "TAG=${TAG}" "VERSION=${VERSION}" "CHANNEL=${CHANNEL}" \
+            "BRANCH=${BRANCH}" "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}" > ctx/release.env
+          bash ctx/tooling/.github/scripts/snapshot-dockerfile.sh ctx > ctx/Dockerfile
+          bash ctx/tooling/.github/scripts/tree-manifest.sh expected/nextcloud > expected/manifest.txt
+
+      - name: Build the image
+        env:
+          PHP_VERSION: ${{ needs.init.outputs.php_version }}
+        run: docker build --build-arg "PHP_VERSION=${PHP_VERSION}" -t snapshot:local ctx
+
+      - name: Rebuild from the image and compare
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/out:/out" -v "$PWD/expected:/expected:ro" \
+            -e EXPECTED_MANIFEST=/expected/manifest.txt snapshot:local
+
+      - name: Push to ghcr.io
+        id: push
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          VERSION: ${{ needs.init.outputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker tag snapshot:local "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:${VERSION}"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")
+          echo "digest=${DIGEST##*@}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Pushed ${IMAGE}:${VERSION} (${DIGEST##*@})"
+
+      - name: Attest the image
+        if: steps.push.outcome == 'success'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   # The only job that sees signing keys. Composer and the metadata install,
   # which run app code, happened in the jobs before it. This one only runs the
