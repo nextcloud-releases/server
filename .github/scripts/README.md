@@ -66,6 +66,7 @@ bash "$SCRIPTS/gpg-sign.sh" ./releases "$VERSION"
 | `build-tree.sh` | Assemble, remove dev files and rewrite `version.php`: the release tree before signing |
 | `tree-manifest.sh` | Sorted manifest of a tree (modes, sha256, symlink targets) to compare two builds |
 | `rebuild.sh` | Entrypoint of the build snapshot image: rebuild the release tree offline and compare it |
+| `build-js.sh` | Build an app's frontend from its sources (online or from an npm cache) and compare it with the committed files |
 | `snapshot-dockerfile.sh` | Write the snapshot image's Dockerfile, one layer per component and app |
 | `gpg-sign.sh` | Write `.asc` GPG signatures for the archives |
 

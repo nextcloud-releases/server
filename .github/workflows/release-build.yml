@@ -294,6 +294,35 @@ jobs:
           path: _scripts
           sparse-checkout: .github/scripts
 
+      # Builds the frontend from a plain export of the tracked files, with the
+      # exact Node and npm versions the app's engines resolve to (nvm, see
+      # js-toolchain.sh), and compares it with what the app commits.
+      # The export has no .git, so npm scripts never see the checkout token.
+      # The sources and the npm cache go into the snapshot image, where the
+      # same build runs offline. Report only: the committed files still ship.
+      - name: Build the frontend and compare
+        run: |
+          JS="$RUNNER_TEMP/js"
+          mkdir -p "$JS/src" "$JS/npm-cache"
+          git archive HEAD | tar -x -C "$JS/src"
+          mkdir -p "$RUNNER_TEMP/js-scripts"
+          cp _scripts/.github/scripts/build-js.sh _scripts/.github/scripts/js-toolchain.sh "$RUNNER_TEMP/js-scripts/"
+          # Neutral image: the toolchain comes from js-toolchain.sh, not from it.
+          docker run --rm -e JS_TOOLCHAIN_DIR=/toolchain -v "$JS:/js" -v "$RUNNER_TEMP/js-scripts:/s:ro" \
+            buildpack-deps:bookworm bash -c 'apt-get -qq update >/dev/null && apt-get -qq install -y jq >/dev/null
+              bash /s/build-js.sh /js/src /js/npm-cache; rc=$?; chown -R "$0" /js; exit $rc' "$(id -u):$(id -g)" \
+            > "$JS/report.txt" 2> "$JS/build.log" || true
+          echo "::notice::${{ matrix.id }} frontend: $(tail -1 "$JS/report.txt")"
+          if tail -1 "$JS/report.txt" | grep -q '^failed'; then tail -40 "$JS/build.log"; fi
+          tar -cf "$RUNNER_TEMP/js.tar" -C "$JS" src npm-cache report.txt
+
+      - name: Upload frontend inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-${{ matrix.id }}
+          path: ${{ runner.temp }}/js.tar
+          retention-days: 1
+
       # Needs .git for gitignore semantics. The script runs from RUNNER_TEMP so
       # an app's patterns cannot match its own checkout.
       - name: Apply .nextcloudignore
@@ -438,7 +467,7 @@ jobs:
           [ -d docs ] && mv docs /tmp/build/docs
           for app_dir in */; do
             id=$(basename "$app_dir")
-            case "$id" in _config|release) continue ;; esac
+            case "$id" in _config|release|unsigned|js-*) continue ;; esac
             mv "$app_dir" "/tmp/build/apps/$id"
           done
 
@@ -550,6 +579,21 @@ jobs:
           mkdir -p ctx/input/apps expected
           tar -xf raw/unsigned/tree.tar -C expected
           rm -rf raw/unsigned raw/release
+          # Frontend inputs: sources per app, one npm cache for all of them.
+          mkdir -p ctx/sources ctx/npm-cache js-reports
+          : > ctx/js-toolchain.tsv
+          for dir in raw/js-*/; do
+            id=$(basename "$dir"); id=${id#js-}
+            tar -xf "$dir/js.tar" -C "$dir"
+            mv "$dir/report.txt" "js-reports/$id.txt"
+            if ! tail -1 "js-reports/$id.txt" | grep -qE '^(skipped|failed)'; then
+              mv "$dir/src" "ctx/sources/$id"
+              cp -a "$dir/npm-cache/." ctx/npm-cache/
+              # app, node, npm: the image installs exactly these.
+              awk -v a="$id" '/^toolchain / { print a "\t" $3 "\t" $5 }' "js-reports/$id.txt" >> ctx/js-toolchain.tsv
+            fi
+            rm -rf "$dir"
+          done
           for archive in raw/*/artifact.tar; do
             tar -xf "$archive" -C "$(dirname "$archive")"
             rm "$archive"
@@ -575,6 +619,28 @@ jobs:
           mkdir -p out
           docker run --rm -v "$PWD/out:/out" -v "$PWD/expected:/expected:ro" \
             -e EXPECTED_MANIFEST=/expected/manifest.txt snapshot:local
+
+      # Report only for now: the list of apps whose committed frontend could be
+      # replaced by this build.
+      - name: Rebuild the frontends offline
+        run: |
+          mkdir -p out-js
+          docker run --rm -v "$PWD/out-js:/out" snapshot:local --js /out
+          {
+            echo "## Frontend builds"
+            echo ""
+            echo "Built from the app sources and compared with the files each app commits: in the fetch job (online) and from this image (offline)."
+            echo ""
+            echo "| App | Online | Offline |"
+            echo "|---|---|---|"
+            for report in js-reports/*.txt; do
+              id=$(basename "$report" .txt)
+              read -r online changed added < <(tail -1 "$report") || true
+              offline=$(awk -F'\t' -v a="$id" '$1 == a { print $2 " (" $3 " changed, " $4 " added)" }' out-js/js-report.tsv)
+              [ "$online" = skipped ] && continue
+              echo "| ${id} | ${online} (${changed} changed, ${added} added) | ${offline:-not in image} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Push to ghcr.io
         id: push
